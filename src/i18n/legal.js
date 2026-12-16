@@ -133,15 +133,15 @@ function en({ appName, developerName, supportEmail, governingLaw, legalLastUpdat
             },
             {
                 q: 'What happens to sixes?',
-                a: 'Real sixes are taken out of play, so the next player rolls fewer dice. If nothing is left to roll and you believe the claim, you are out.',
+                a: 'Real sixes are taken out of play, so the next player rolls fewer dice. One die always stays. When nothing higher can be said (6, 66 or 666), you may say it again, so nobody is out until someone checks.',
             },
             {
                 q: 'What is Doorschuiven?',
-                a: 'Instead of rolling, you raise the previous number by one and pass it on without rolling any dice.',
+                a: 'Instead of rolling, you say a higher number of your choice and pass it on without rolling any dice.',
             },
             {
                 q: 'What is Blind?',
-                a: 'You raise the previous number by one, but new dice are rolled that you never get to look at.',
+                a: 'You say a higher number of your choice, but new dice are rolled that you never get to look at.',
             },
             {
                 q: 'Does the app need internet?',
@@ -279,15 +279,15 @@ function nl({ appName, developerName, supportEmail, governingLaw, legalLastUpdat
             },
             {
                 q: 'Wat gebeurt er met zessen?',
-                a: 'Echte zessen gaan uit het spel, waardoor de volgende speler met minder dobbelstenen gooit. Als er niets meer te gooien is en je gelooft de claim, ben je af.',
+                a: 'Echte zessen gaan uit het spel, waardoor de volgende speler met minder dobbelstenen gooit. Eén dobbelsteen blijft altijd. Kan er niets hogers meer gezegd worden (6, 66 of 666), dan mag je het nog een keer zeggen, dus niemand is af tot iemand checkt.',
             },
             {
                 q: 'Wat is Doorschuiven?',
-                a: 'In plaats van te gooien verhoog je het vorige getal met één en geef je het door zonder te gooien.',
+                a: 'In plaats van te gooien zeg je een hoger getal naar keuze en geef je het door zonder te gooien.',
             },
             {
                 q: 'Wat is Blind?',
-                a: 'Je verhoogt het vorige getal met één, maar er worden nieuwe dobbelstenen gegooid die je nooit te zien krijgt.',
+                a: 'Je zegt een hoger getal naar keuze, maar er worden nieuwe dobbelstenen gegooid die je nooit te zien krijgt.',
             },
             {
                 q: 'Heeft de app internet nodig?',

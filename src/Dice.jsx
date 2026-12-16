@@ -18,8 +18,8 @@ export default function Die({ value, removed = false, tumble = false }) {
         >
             <rect
                 x="4" y="4" width="92" height="92" rx="16"
-                fill="var(--surface-raised)"
-                stroke={removed ? 'var(--line)' : 'var(--gold-dim)'}
+                fill="var(--die-face)"
+                stroke={removed ? 'var(--line)' : 'var(--die-edge)'}
                 strokeWidth="3"
             />
             {pips.map(([cx, cy], i) => (
@@ -28,7 +28,7 @@ export default function Die({ value, removed = false, tumble = false }) {
                     cx={cx}
                     cy={cy}
                     r="8"
-                    fill={removed ? 'var(--text-dim)' : 'var(--gold)'}
+                    fill="var(--die-pip)"
                 />
             ))}
         </svg>

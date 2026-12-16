@@ -4,7 +4,28 @@ import './App.css';
 import logo from './assets/logodob.png';
 import { useT } from './i18n/context';
 import { InfoPage } from './InfoPages';
+import {
+    Divider,
+    PassScreen,
+    PushScreen,
+    RevealScreen,
+    RollScreen,
+    RolledScreen,
+    JudgeScreen,
+    Scoreboard,
+} from './screens';
 import { usePage } from './usePage';
+import { hasSeenTutorial } from './tutorialSeen';
+import {
+    afterClaim,
+    claimNumber,
+    diceInPlay,
+    droppedCount,
+    isAtMax,
+    maxClaimFor,
+    nextPushValue,
+    validateClaim,
+} from './rules';
 
 // ---------- helpers ----------
 
@@ -26,59 +47,6 @@ function isUnlucky(name) {
     return UNLUCKY_NAMES.includes(name.trim().toLowerCase());
 }
 
-function claimNumber(diceArr) {
-  return parseInt([...diceArr].sort((a, b) => b - a).join(''), 10);
-}
-
-const CLAIM_CHIPS = ['rolled.chip1', 'rolled.chip2', 'rolled.chip3', 'rolled.chip4'];
-
-// all numbers representable by `n` dice: digits 1-6, non-increasing
-// (i.e. always expressed the way you'd naturally read dice: highest digit first)
-function validClaimsForDigits(n) {
-  const out = [];
-  function rec(arr, maxDigit) {
-    if (arr.length === n) {
-      out.push(parseInt(arr.join(''), 10));
-      return;
-    }
-    for (let d = maxDigit; d >= 1; d--) rec([...arr, d], d);
-  }
-  rec([], 6);
-  return out.sort((a, b) => a - b);
-}
-
-function isLegalClaimShape(numStr, digitCount) {
-  if (!new RegExp(`^[1-6]{${digitCount}}$`).test(numStr)) return false;
-  const digits = numStr.split('').map(Number);
-  for (let i = 1; i < digits.length; i++) {
-    if (digits[i] > digits[i - 1]) return false;
-  }
-  return true;
-}
-
-// strip leading 6s off a claim's digits: what's left is what the next
-// player has to beat, and how many digits are left is how many dice
-// they roll. Digits are always high-to-low, so 6s are always leading.
-function countTrueSixes(diceArr) {
-    const sorted = [...diceArr].sort((a, b) => b - a);
-    let i = 0;
-    while (i < sorted.length && sorted[i] === 6) i++;
-    return i;
-}
-// increments the rightmost digit that's still allowed to go up
-// while staying a legal non-increasing dice number, e.g. 432 -> 433, 433 -> 443
-// returns null if already maxed out (e.g. 666)
-function nextPushValue(numStr) {
-    const digits = numStr.split('').map(Number);
-    for (let i = digits.length - 1; i >= 0; i--) {
-        const leftBound = i === 0 ? 6 : digits[i - 1];
-        if (digits[i] + 1 <= leftBound) {
-            digits[i] += 1;
-            return parseInt(digits.join(''), 10);
-        }
-    }
-    return null;
-}
 
 const emptyPlayer = () => ({ name: '' });
 
@@ -119,7 +87,7 @@ export default function App() {
 
   // ----- game state -----
   const [phase, setPhase] = useState('setup');
-  // phase: setup | pass | roll | rolled | judge | reveal | auto-out | game-over
+  // phase: setup | pass | roll | rolled | push | judge | reveal | game-over
 
   const [gamePlayers, setGamePlayers] = useState([]); // [{ name }]
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -129,14 +97,16 @@ export default function App() {
   const [claimDraft, setClaimDraft] = useState('');
   const [claimError, setClaimError] = useState('');
 
-  // { value, ownerIdx, ownerRoll, beatValue, nextDiceCount, pushType, pushFrom }
-  // pushType: 'doorschuiven' | 'blind' | undefined — set when the claim was pushed on without looking
-  // value: the full number announced. beatValue/nextDiceCount: what's left
-  // after stripping leading 6s — what the next roller must beat, and with how many dice.
+  // { value, ownerIdx, ownerRoll, diceOwnerIdx, beatValue, nextDiceCount, pushType }
+  // value: the full number announced. ownerRoll: the dice a check reveals, and diceOwnerIdx
+  // whose dice those are (after a Doorschuiven they belong to the player before the pusher).
+  // beatValue/nextDiceCount: what's left after the real sixes dropped out — what the
+  // next roller must beat, and with how many dice (always at least 1).
+  // pushType: 'doorschuiven' | 'blind' | undefined — set when the claim was pushed on.
   const [activeClaim, setActiveClaim] = useState(null);
 
   const [passTarget, setPassTarget] = useState(null); // { name, next }
-  const [autoOutInfo, setAutoOutInfo] = useState(null); // { claimOwnerName, claimValue, outName, outIdx }
+  const [pushType, setPushType] = useState(null); // 'doorschuiven' | 'blind' while choosing a pushed number
   const [gameOverInfo, setGameOverInfo] = useState(null); // { name, losses }
 
     const [page, goPage] = usePage();
@@ -193,108 +163,88 @@ export default function App() {
     function handleRoll() {
         const roll = rollDice(diceThisTurn, isUnlucky(current.name));
         setCurrentRoll(roll);
-        // prefill the claim with the true value
-        setClaimDraft(String(claimNumber(roll)));
+        // prefill the claim: the true value, or the maximum when nothing higher can be said
+        const atMax = activeClaim && isAtMax(activeClaim.beatValue, roll.length);
+        setClaimDraft(String(atMax ? maxClaimFor(roll.length) : claimNumber(roll)));
         setClaimError('');
         buzz();
         setPhase('rolled');
     }
 
-    function confirmClaim() {
-        const raw = claimDraft.trim();
-        const digitCount = currentRoll.length;
-        if (!isLegalClaimShape(raw, digitCount)) {
-            setClaimError({ key: 'rolled.errorShape', vars: { n: digitCount } });
-            return;
-        }
-        const val = parseInt(raw, 10);
-        const trueSixCount = countTrueSixes(currentRoll);
-        const allTrueSixes = trueSixCount === currentRoll.length; // every die this turn is a real six
-        const trueValue = claimNumber(currentRoll);
-
-        const minToBeat = activeClaim ? activeClaim.beatValue : null;
-        // Normally you must strictly beat the previous claim. The one exception: if you
-        // genuinely rolled all sixes, there's nothing higher — calling it exactly as-is
-        // is allowed even if that ties whatever you needed to beat.
-        const bypassBeat = allTrueSixes && val === trueValue;
-        if (minToBeat !== null && val <= minToBeat && !bypassBeat) {
-            setClaimError({ key: 'rolled.mustBeat', vars: { value: minToBeat } });
-            return;
-        }
-
-        const restDigits = raw.split('').slice(trueSixCount).join('');
-        const nextDiceCount = restDigits.length;
-        const beatValue = restDigits.length ? parseInt(restDigits, 10) : null;
-
-        setActiveClaim({
-            value: val,
-            ownerIdx: currentIdx,
-            ownerRoll: currentRoll,
-            beatValue,
-            nextDiceCount,
-        });
+    function passTo(claim) {
+        setActiveClaim(claim);
         const nextIdx = (currentIdx + 1) % gamePlayers.length;
         setCurrentIdx(nextIdx);
         setPassTarget({ name: gamePlayers[nextIdx].name, next: 'judge' });
         setPhase('pass');
+    }
+
+    function confirmClaim() {
+        const raw = claimDraft.trim();
+        const problem = validateClaim(raw, currentRoll.length, activeClaim ? activeClaim.beatValue : null);
+        if (problem) {
+            setClaimError(problem);
+            return;
+        }
+        // real sixes drop out of play (the last die always stays)
+        passTo({
+            value: parseInt(raw, 10),
+            ownerIdx: currentIdx,
+            ownerRoll: currentRoll,
+            diceOwnerIdx: currentIdx,
+            ...afterClaim(raw, droppedCount(currentRoll)),
+        });
     }
 
     function believe() {
-        if (activeClaim.nextDiceCount === 0) {
-            // nothing left to roll — believing this claim outright means you're out
-            setAutoOutInfo({
-                claimOwnerName: gamePlayers[activeClaim.ownerIdx].name,
-                claimValue: activeClaim.value,
-                outName: current.name,
-                outIdx: currentIdx,
-            });
-            setPhase('auto-out');
-            return;
-        }
         setDiceThisTurn(activeClaim.nextDiceCount);
         setPhase('roll');
     }
-    // Shared by Doorschuiven and Blind: previous count + 1, passed straight to the next player.
-    function pushOn(pushType, ownerRoll) {
-        const newVal = nextPushValue(String(activeClaim.beatValue));
-        if (newVal === null) return; // shouldn't happen if the buttons are hidden correctly
 
-        setActiveClaim({
-            value: newVal,
+    // Doorschuiven / Blind: instead of rolling you pick the number you say yourself.
+    function startPush(type) {
+        const beat = activeClaim.beatValue;
+        const suggestion = isAtMax(beat, diceThisTurn) ? maxClaimFor(diceThisTurn) : nextPushValue(String(beat));
+        setPushType(type);
+        setClaimDraft(String(suggestion));
+        setClaimError('');
+        setPhase('push');
+    }
+
+    function confirmPush() {
+        const raw = claimDraft.trim();
+        const problem = validateClaim(raw, diceThisTurn, activeClaim.beatValue);
+        if (problem) {
+            setClaimError(problem);
+            return;
+        }
+        let ownerRoll;
+        let diceOwnerIdx = currentIdx;
+        let dropped = 0;
+        if (pushType === 'blind') {
+            // dice are rolled for you and nobody looks; real sixes in there drop out like always
+            ownerRoll = rollDice(diceThisTurn, isUnlucky(current.name));
+            dropped = droppedCount(ownerRoll);
+        } else {
+            // nothing is rolled, so a check reveals the dice already in play
+            ownerRoll = activeClaim.pushType === 'doorschuiven'
+                ? activeClaim.ownerRoll
+                : diceInPlay(activeClaim.ownerRoll);
+            diceOwnerIdx = activeClaim.diceOwnerIdx;
+        }
+        passTo({
+            value: parseInt(raw, 10),
             ownerIdx: currentIdx,
             ownerRoll,
-            beatValue: newVal,
-            nextDiceCount: diceThisTurn, // digit count carries over unchanged
+            diceOwnerIdx,
+            ...afterClaim(raw, dropped),
             pushType,
-            pushFrom: activeClaim.beatValue,
         });
-        const nextIdx = (currentIdx + 1) % gamePlayers.length;
-        setCurrentIdx(nextIdx);
-        setPassTarget({ name: gamePlayers[nextIdx].name, next: 'judge' });
-        setPhase('pass');
     }
 
-    // Doorschuiven: +1 and pass it on without rolling. Nobody has new dice, so a check
-    // reveals the dice already in play — after a normal claim that's the claimer's roll
-    // minus its real sixes (those dice are out, so what's left matches the digit count).
-    function doorschuiven() {
-        const ownerRoll = activeClaim.pushType
-            ? activeClaim.ownerRoll
-            : activeClaim.ownerRoll.filter((v) => v !== 6);
-        pushOn('doorschuiven', ownerRoll);
-    }
-
-    // Blind: +1, but fresh dice are rolled that the current player never looks at.
-    function blind() {
-        pushOn('blind', rollDice(diceThisTurn, isUnlucky(current.name)));
-    }
   function check() {
     buzz(40);
     setPhase('reveal');
-  }
-
-  function continueFromAutoOut() {
-    recordLoss(autoOutInfo.outIdx);
   }
 
   function continueFromReveal(loserIdx) {
@@ -324,7 +274,7 @@ export default function App() {
         setCurrentIdx(0);
         setActiveClaim(null);
         setCurrentRoll([]);
-        setAutoOutInfo(null);
+        setPushType(null);
         setGameOverInfo(null);
         setPhase('setup');
     }
@@ -340,13 +290,14 @@ export default function App() {
 
     return (
         <div className="dbg-app">
-            {['roll', 'rolled', 'judge', 'reveal', 'auto-out'].includes(phase) && (
+            {['roll', 'rolled', 'push', 'judge', 'reveal'].includes(phase) && (
                 <BurgerMenu
                     open={menuOpen}
                     onToggle={() => setMenuOpen((o) => !o)}
                     onShowScore={() => { setScoreOpen(true); setMenuOpen(false); }}
                     onMainMenu={backToMenu}
                     onSettings={() => { setMenuOpen(false); goPage('settings'); }}
+                    onTutorial={() => { setMenuOpen(false); goPage('tutorial'); }}
                 />
             )}
 
@@ -377,6 +328,7 @@ export default function App() {
                 startGame={startGame}
                 targetLosses={targetLosses}
                 adjustTargetLosses={adjustTargetLosses}
+                onTutorial={() => goPage('tutorial')}
             />
         )}
 
@@ -391,9 +343,9 @@ export default function App() {
                 player={current}
                 diceCount={diceThisTurn}
                 onRoll={handleRoll}
-                canPush={!!activeClaim && activeClaim.beatValue !== null && nextPushValue(String(activeClaim.beatValue)) !== null}
-                onDoorschuiven={doorschuiven}
-                onBlind={blind}
+                canPush={!!activeClaim}
+                onDoorschuiven={() => startPush('doorschuiven')}
+                onBlind={() => startPush('blind')}
             />
         )}
 
@@ -407,7 +359,20 @@ export default function App() {
                 setClaimError={setClaimError}
                 activeClaim={activeClaim}
                 onConfirm={confirmClaim}
-                onOut={() => recordLoss(currentIdx)}
+            />
+        )}
+
+        {phase === 'push' && current && activeClaim && (
+            <PushScreen
+                type={pushType}
+                diceCount={diceThisTurn}
+                claimDraft={claimDraft}
+                setClaimDraft={setClaimDraft}
+                claimError={claimError}
+                setClaimError={setClaimError}
+                activeClaim={activeClaim}
+                onConfirm={confirmPush}
+                onBack={() => setPhase('roll')}
             />
         )}
 
@@ -416,9 +381,7 @@ export default function App() {
                 judgeName={current.name}
                 claimOwnerName={gamePlayers[activeClaim.ownerIdx].name}
                 claimValue={activeClaim.value}
-                nextDiceCount={activeClaim.nextDiceCount}
                 pushType={activeClaim.pushType}
-                pushFrom={activeClaim.pushFrom}
                 onBelieve={believe}
                 onCheck={check}
             />
@@ -426,7 +389,7 @@ export default function App() {
 
         {phase === 'reveal' && activeClaim && (
             <RevealScreen
-                claimOwnerName={gamePlayers[activeClaim.ownerIdx].name}
+                diceOwnerName={gamePlayers[activeClaim.diceOwnerIdx].name}
                 claimValue={activeClaim.value}
                 ownerRoll={activeClaim.ownerRoll}
                 claimOwnerIdx={activeClaim.ownerIdx}
@@ -435,10 +398,6 @@ export default function App() {
                 targetLosses={targetLosses}
                 onContinue={(loserIdx) => continueFromReveal(loserIdx)}
             />
-        )}
-
-        {phase === 'auto-out' && autoOutInfo && (
-            <AutoOutScreen info={autoOutInfo} onContinue={continueFromAutoOut} />
         )}
 
         {phase === 'game-over' && gameOverInfo && (
@@ -463,8 +422,10 @@ function SetupScreen({
                          startGame,
                          targetLosses,
                          adjustTargetLosses,
+                         onTutorial,
                      }) {
     const { t } = useT();
+    const firstTime = !hasSeenTutorial();
     const validCount = players.map((p) => p.name.trim()).filter(Boolean).length;
     return (
         <div className="dbg-screen dbg-screen--center">
@@ -472,6 +433,13 @@ function SetupScreen({
                 <img src={logo} alt="Dobbelen" className="dbg-logo" />
                 <h1 className="dbg-title dbg-title--center">Dobbelen</h1>
                 <p className="dbg-sub dbg-sub--center">{t('setup.subtitle')}</p>
+
+                <button
+                    className={`dbg-btn dbg-btn--small dbg-btn--tut${firstTime ? ' dbg-btn--tut-new' : ''}`}
+                    onClick={onTutorial}
+                >
+                    ? {t('tut.open')}
+                </button>
 
                 <div className="dbg-players-list">
                     {players.map((p, i) => (
@@ -501,8 +469,13 @@ function SetupScreen({
                     {t('setup.addPlayer')}
                 </button>
 
+                <Divider />
+
                 <div className="dbg-stepper-row">
-                    <span className="dbg-stepper-label">{t('setup.targetLosses')}</span>
+                    <span className="dbg-stepper-label">
+                        <span className="dbg-ico" aria-hidden="true"><Die value={5} /></span>
+                        {t('setup.targetLosses')}
+                    </span>
                     <div className="dbg-stepper">
                         <button
                             className="dbg-stepper-btn"
@@ -524,7 +497,7 @@ function SetupScreen({
             </div>
 
             <div className="dbg-actions dbg-actions--static">
-                <button className="dbg-btn" disabled={validCount < 2} onClick={startGame}>
+                <button className="dbg-btn dbg-btn--go" disabled={validCount < 2} onClick={startGame}>
                     {t('setup.start')}
                 </button>
                 {validCount < 2 && (
@@ -535,245 +508,7 @@ function SetupScreen({
     );
 }
 
-function RollScreen({ player, diceCount, onRoll, canPush, onDoorschuiven, onBlind }) {
-const { t } = useT();
-return (
-    <div className="dbg-screen">
-        <div className="dbg-felt">
-            <p className="dbg-player-name">{player.name}</p>
-            <p className="dbg-dice-count">
-                {t('roll.diceInCup', { count: diceCount, n: diceCount })}
-            </p>
-        </div>
-        <div className="dbg-spacer" />
-        <div className="dbg-actions">
-            <button className="dbg-btn" onClick={onRoll}>
-                {t('roll.rollDice')}
-            </button>
-            {canPush && (
-                <>
-                    <button className="dbg-btn dbg-btn--ghost" onClick={onDoorschuiven}>
-                        {t('roll.doorschuiven')}
-                    </button>
-                    <button className="dbg-btn dbg-btn--ghost" onClick={onBlind}>
-                        {t('roll.blind')}
-                    </button>
-                </>
-            )}
-        </div>
-    </div>
-);
-}
-function PassScreen({ name, onReady }) {
-    const { t } = useT();
-    return (
-        <div className="dbg-pass">
-            <img src={logo} alt="Dobbelen" className="dbg-logo dbg-logo--pass" />
-            <p className="dbg-eyebrow">{t('pass.eyebrow')}</p>
-            <h1 className="dbg-title">{name}</h1>
-            <div style={{ width: '100%', marginTop: 24 }}>
-                <button className="dbg-btn" onClick={onReady}>
-                    {t('pass.ready')}
-                </button>
-            </div>
-        </div>
-    );
-}
-
-function RolledScreen({
-                          player,
-                          roll,
-                          claimDraft,
-                          setClaimDraft,
-                          claimError,
-                          setClaimError,
-                          activeClaim,
-                          onConfirm,
-                          onOut,
-                      }) {
-    const { t } = useT();
-    const sortedDesc = [...roll].sort((a, b) => b - a);
-    const digitCount = roll.length;
-    const trueValue = claimNumber(roll);
-    const base = activeClaim ? activeClaim.beatValue : trueValue;
-    const trueSixCount = countTrueSixes(roll);
-    const allTrueSixes = trueSixCount === digitCount; // every die this turn is really a six
-
-    const prevActual = activeClaim ? claimNumber(activeClaim.ownerRoll) : null;
-    const prevWasBluff = activeClaim ? prevActual !== activeClaim.value : false;
-
-    const claims = validClaimsForDigits(digitCount);
-    const firstIdx = claims.findIndex((v) => v > base);
-    const noStrictRaise = firstIdx === -1;
-    // Rolling all sixes IS the legal claim when nothing can beat it — don't block it.
-    const noValidRaise = noStrictRaise && !allTrueSixes;
-    const last = claims.length - 1;
-
-    let chipValues = [];
-    if (!noStrictRaise) {
-        const remaining = last - firstIdx + 1;
-        const i1 = firstIdx;
-        const i2 = Math.min(firstIdx + 1, last);
-        const i3 = Math.min(Math.max(i2 + 1, firstIdx + Math.ceil(remaining * 0.4)), last);
-        const i4 = Math.min(Math.max(i3 + 1, firstIdx + Math.ceil(remaining * 0.75)), last);
-        chipValues = [i1, i2, i3, i4].map((idx) => claims[idx]);
-    }
-
-    function tapChip(val) {
-        setClaimDraft(String(val));
-        setClaimError('');
-    }
-
-    return (
-        <div className="dbg-screen">
-            <p className="dbg-eyebrow">{t('rolled.onlyLook', { name: player.name })}</p>
-            {activeClaim && (
-                <p className="dbg-claim-hint" style={{ marginTop: -2, marginBottom: 10 }}>
-                    {t('rolled.previousRoll', { n: prevActual })}
-                    {prevWasBluff && (
-                        <span style={{ color: 'var(--red)' }}> ({t('rolled.bluff', { value: activeClaim.value })})</span>
-                    )}
-                </p>
-            )}
-            <div className="dbg-dice-row">
-                {sortedDesc.map((v, i) => (
-                    <Die key={i} value={v} removed={v === 6} tumble />
-                ))}
-            </div>
-
-            <p className="dbg-claim-hint" style={{ marginTop: 4 }}>
-                {allTrueSixes
-                    ? t('rolled.nothingBeats')
-                    : activeClaim
-                        ? t('rolled.beatBy', { value: activeClaim.beatValue })
-                        : t('rolled.bluffUp')}
-            </p>
-
-            {!allTrueSixes && (
-                <div className="dbg-chip-grid">
-                    {CLAIM_CHIPS.map((label, i) => {
-                        const val = chipValues[i];
-                        const disabled = noValidRaise || val === undefined || (i > 0 && val === chipValues[i - 1]);
-                        const selected = !disabled && String(val) === claimDraft;
-                        return (
-                            <button
-                                key={label}
-                                className={`dbg-chip${selected ? ' dbg-chip--selected' : ''}`}
-                                disabled={disabled}
-                                onClick={() => val !== undefined && tapChip(val)}
-                            >
-                                <span className="dbg-chip-label">{t(label)}</span>
-                                <span className="dbg-chip-value">{val !== undefined ? val : '—'}</span>
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
-
-            {allTrueSixes && (
-                <p className="dbg-claim-hint" style={{ color: 'var(--gold)' }}>
-                    {t('rolled.allSixes', { count: digitCount, value: trueValue })}
-                </p>
-            )}
-
-            {noValidRaise && (
-                <p className="dbg-claim-hint dbg-claim-hint--error">
-                    {t('rolled.noLegal', { count: digitCount, n: digitCount, base })}
-                </p>
-            )}
-
-            <div className="dbg-claim-input-wrap">
-                <input
-                    className="dbg-claim-input"
-                    type="number"
-                    inputMode="numeric"
-                    value={claimDraft}
-                    onChange={(e) => {
-                        setClaimDraft(e.target.value);
-                        setClaimError('');
-                    }}
-                />
-                <p className={`dbg-claim-hint${claimError ? ' dbg-claim-hint--error' : ''}`}>
-                    {claimError
-                        ? t(claimError.key, claimError.vars)
-                        : activeClaim
-                            ? t('rolled.mustBeat', { value: activeClaim.beatValue })
-                            : t('rolled.ownClaim')}
-                </p>
-            </div>
-
-            <div className="dbg-spacer" />
-            <div className="dbg-actions">
-                {noValidRaise ? (
-                    <button className="dbg-btn dbg-btn--red" onClick={onOut}>
-                        {t('rolled.imOut')}
-                    </button>
-                ) : (
-                    <button className="dbg-btn" onClick={onConfirm}>
-                        {t('rolled.claimPass')}
-                    </button>
-                )}
-            </div>
-        </div>
-    );
-}
-
-function JudgeScreen({
-                         judgeName, claimOwnerName, claimValue, nextDiceCount,
-                         pushType, pushFrom,
-                         onBelieve, onCheck,
-                     }) {
-    const { t } = useT();
-    return (
-        <div className="dbg-screen">
-            <p className="dbg-eyebrow">{t('judge.claims', { judge: judgeName, owner: claimOwnerName })}</p>
-            <div className="dbg-felt">
-                <p className="dbg-claim-hero">{claimValue}</p>
-                <p className="dbg-claim-label">{t('judge.believeOrCheck')}</p>
-                {pushType === 'doorschuiven' && (
-                    <p className="dbg-claim-hint" style={{ marginTop: 8 }}>
-                        {t('judge.doorschuiven', { from: pushFrom })}
-                    </p>
-                )}
-                {pushType === 'blind' && (
-                    <p className="dbg-claim-hint" style={{ marginTop: 8 }}>
-                        {t('judge.blind', { from: pushFrom })}
-                    </p>
-                )}
-            </div>
-            <p className="dbg-claim-hint">
-                {nextDiceCount === 0 ? t('judge.ifBelieveOut') : t('judge.ifBelieve')}
-            </p>
-            <div className="dbg-spacer" />
-            <div className="dbg-actions">
-                <button className="dbg-btn dbg-btn--green" onClick={onBelieve}>
-                    {t('judge.believe')}
-                </button>
-                <button className="dbg-btn dbg-btn--red" onClick={onCheck}>
-                    {t('judge.check')}
-                </button>
-            </div>
-        </div>
-    );
-}
-
-function Scoreboard({ players, targetLosses }) {
-    return (
-        <div className="dbg-scoreboard">
-            {players.map((p, i) => (
-                <div className="dbg-score-row" key={i}>
-                    <span>{p.name}</span>
-                    <span>
-            {p.losses}
-                        {targetLosses ? ` / ${targetLosses}` : ''}
-          </span>
-                </div>
-            ))}
-        </div>
-    );
-}
-
-function BurgerMenu({ open, onToggle, onShowScore, onMainMenu, onSettings }) {
+function BurgerMenu({ open, onToggle, onShowScore, onMainMenu, onSettings, onTutorial }) {
     const { t } = useT();
     const [confirming, setConfirming] = useState(false);
     const toggle = () => {
@@ -792,6 +527,9 @@ function BurgerMenu({ open, onToggle, onShowScore, onMainMenu, onSettings }) {
                     <div className="dbg-menu-panel" onClick={(e) => e.stopPropagation()}>
                         <button className="dbg-menu-item" onClick={onShowScore}>
                             {t('menu.scoreboard')}
+                        </button>
+                        <button className="dbg-menu-item" onClick={onTutorial}>
+                            {t('tut.open')}
                         </button>
                         <button className="dbg-menu-item" onClick={onSettings}>
                             {t('menu.settings')}
@@ -818,84 +556,6 @@ function ScoreboardModal({ players, targetLosses, onClose }) {
                 <Scoreboard players={players} targetLosses={targetLosses} />
                 <button className="dbg-btn dbg-btn--ghost" style={{ marginTop: 16 }} onClick={onClose}>
                     {t('common.close')}
-                </button>
-            </div>
-        </div>
-    );
-}
-
-function RevealScreen({
-                          claimOwnerName,
-                          claimValue,
-                          ownerRoll,
-                          claimOwnerIdx,
-                          judgeIdx,
-                          players,
-                          targetLosses,
-                          onContinue,
-                      }) {
-    const { t } = useT();
-    const actual = claimNumber(ownerRoll);
-    const wasBluff = actual < claimValue;
-    const sortedDesc = [...ownerRoll].sort((a, b) => b - a);
-    const loserIdx = wasBluff ? claimOwnerIdx : judgeIdx;
-    const allSixes = ownerRoll.every((v) => v === 6);
-
-    const displayPlayers = players.map((p, i) =>
-        i === loserIdx ? { ...p, losses: p.losses + 1 } : p
-    );
-
-    return (
-        <div className="dbg-screen">
-            {allSixes && <div className="dbg-out-banner">{t('reveal.allSixes')}</div>}
-            <p className="dbg-eyebrow">{t('reveal.actualDice', { name: claimOwnerName })}</p>
-            <div className="dbg-dice-row">
-                {sortedDesc.map((v, i) => (
-                    <Die key={i} value={v} />
-                ))}
-            </div>
-            <div className="dbg-felt" style={{ marginTop: 18 }}>
-                <p className={`dbg-verdict ${wasBluff ? 'dbg-verdict--bluff' : 'dbg-verdict--true'}`}>
-                    {wasBluff ? t('reveal.bluffing') : t('reveal.truth')}
-                </p>
-                <div className="dbg-reveal-row">
-                    <span>{t('reveal.claimed')}</span>
-                    <span>{claimValue}</span>
-                </div>
-                <div className="dbg-reveal-row">
-                    <span>{t('reveal.actual')}</span>
-                    <span>{actual}</span>
-                </div>
-            </div>
-
-            <Scoreboard players={displayPlayers} targetLosses={targetLosses} />
-
-            <div className="dbg-spacer" />
-            <div className="dbg-actions">
-                <button className="dbg-btn" onClick={() => onContinue(loserIdx)}>
-                    {t('common.continue')}
-                </button>
-            </div>
-        </div>
-    );
-}
-
-function AutoOutScreen({ info, onContinue }) {
-    const { t } = useT();
-    return (
-        <div className="dbg-screen">
-            <div className="dbg-out-banner">{t('autoOut.banner')}</div>
-            <div className="dbg-felt">
-                <p className="dbg-sub" style={{ marginBottom: 6 }}>
-                    {t('autoOut.claimed', { owner: info.claimOwnerName, value: info.claimValue })}
-                </p>
-                <p className="dbg-title" style={{ fontSize: 26 }}>{t('autoOut.isOut', { name: info.outName })}</p>
-                <p className="dbg-sub" style={{ marginBottom: 0 }}>{t('autoOut.resumes')}</p>
-            </div>
-            <div className="dbg-spacer" />
-            <div className="dbg-actions">
-                <button className="dbg-btn" onClick={onContinue}>
-                    {t('common.continue')}
                 </button>
             </div>
         </div>

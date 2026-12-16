@@ -190,9 +190,11 @@ Roll:
 
 `6 6 6`
 
-All dice are gone.
+Two 6s are removed, but **the last die always stays**.
 
-The next player is immediately out.
+Next round:
+
+**1 die** — and a 6 has to be rolled (or bluffed) again.
 
 ### One die remaining
 
@@ -200,27 +202,41 @@ If only one die remains and a player rolls:
 
 `6`
 
-That die is removed.
+That die stays. The next player rolls 1 die and may say **6** again. Nobody is out
+until somebody checks.
 
-The next player is immediately out.
+### The maximum can be said again
+
+Nothing can beat 6, 66 or 666, so the maximum may be repeated (also as a bluff).
+Believing a claim never knocks a player out by itself.
+
+Only **real** sixes are removed. A six that was only *said* (roll `5 4 3`, claim `643`)
+stays in the number the next player has to beat.
 
 ---
 
 ## Losing
 
 There is no manual **`LOST`** button. Losses are recorded automatically from the
-check / believe outcomes described above.
+check outcomes described above. Matching the claim exactly counts as the truth.
 
 ---
 
 ## Doorschuiven and Blind
 
-On the roll screen (when there is a previous claim that can still be raised) the
-player can push the claim on instead of rolling:
+After **I BELIEVE** the player can push the claim on instead of rolling. Both let the
+player **choose the number they say** (it has to be higher than the previous one; the
+screen suggests the next step up, e.g. 432 → 433).
 
-**`DOORSCHUIVEN`**: previous count + 1. Nobody rolls; the claim just goes to the next player.
+**`DOORSCHUIVEN`**: nobody rolls. A check shows the dice still in play from the player
+before (their real sixes removed). The player who pushed on loses if those are lower than
+the number they said.
 
-**`BLIND`**: previous count + 1, but the dice are rolled again. The player never looks at them.
+**`BLIND`**: new dice are rolled that nobody looks at. A check shows those dice. The
+player loses if they are lower than the number said. Real sixes in those dice are removed
+like always.
+
+The full rulebook with examples is in [RULES.md](RULES.md).
 
 ---
 

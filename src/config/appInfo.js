@@ -13,13 +13,15 @@ export const APP_INFO = {
 
     version: '1.0.0',
 
-    // Shown as the publisher in the Privacy Policy and Terms. CHANGE ME.
-    developerName: 'Wschiks',
+    // Shown as the publisher in the Privacy Policy, Terms and Settings footer.
+    developerName: 'MugStudio',
+    copyrightYear: 2026,
 
-    // Public contact address, shown in Settings, Support, Privacy Policy and Terms. CHANGE ME.
-    supportEmail: 'your-email@example.com',
+    // Public contact addresses, shown in Settings, Support, Privacy Policy and Terms.
+    supportEmail: 'support@mugstudio.nl',
+    generalEmail: 'info@mugstudio.nl',
 
-    // Country whose law governs the Terms of Service. CHANGE ME if needed.
+    // Country whose law governs the Terms of Service. CHANGE ME if needed (assumed, not confirmed).
     governingLaw: { en: 'the Netherlands', nl: 'Nederland' },
 
     // Date the Privacy Policy and Terms were last changed (YYYY-MM-DD).

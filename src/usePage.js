@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 // Settings and the legal pages live at "#settings", "#privacy", "#terms" and "#support",
 // so the hosted web build can serve them as public URLs for the store listings.
 
-const PAGES = ['settings', 'privacy', 'terms', 'support'];
+const PAGES = ['settings', 'privacy', 'terms', 'support', 'tutorial'];
 
 function readPage() {
     const page = window.location.hash.replace('#', '');

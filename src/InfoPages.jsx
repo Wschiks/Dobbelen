@@ -1,6 +1,7 @@
 import { APP_INFO } from './config/appInfo';
 import { LANGUAGES, useT } from './i18n/context';
 import { getLegal } from './i18n/legal';
+import TutorialScreen from './Tutorial';
 
 // ---------- screens ----------
 
@@ -18,6 +19,7 @@ function PageShell({ title, onBack, children }) {
 }
 
 export function InfoPage({ page, go }) {
+    if (page === 'tutorial') return <TutorialScreen onClose={() => go(null)} />;
     if (page === 'settings') return <SettingsScreen go={go} />;
     if (page === 'support') return <SupportScreen go={go} />;
     return <LegalScreen kind={page} go={go} />;
@@ -26,6 +28,7 @@ export function InfoPage({ page, go }) {
 function SettingsScreen({ go }) {
     const { t, lang, setLang } = useT();
     const rows = [
+        ['tutorial', t('tut.open')],
         ['privacy', t('settings.privacy')],
         ['terms', t('settings.terms')],
         ['support', t('settings.support')],
@@ -59,6 +62,10 @@ function SettingsScreen({ go }) {
 
             <p className="dbg-info-foot">
                 {APP_INFO.appName} · {t('settings.version', { version: APP_INFO.version })}
+                <br />
+                {t('settings.copyright', { year: APP_INFO.copyrightYear, developer: APP_INFO.developerName })}
+                <br />
+                {t('settings.gamesBy', { developer: APP_INFO.developerName })}
             </p>
         </PageShell>
     );
@@ -96,7 +103,11 @@ function SupportScreen({ go }) {
         <PageShell title={t('support.title')} onBack={() => go('settings')}>
             <p className="dbg-info-p">{t('support.intro', { appName: APP_INFO.appName })}</p>
             <a className="dbg-btn dbg-btn--link" href={mailto}>{t('support.email')}</a>
-            <p className="dbg-info-date" style={{ textAlign: 'center' }}>{APP_INFO.supportEmail}</p>
+            <p className="dbg-info-date" style={{ textAlign: 'center' }}>
+                {APP_INFO.supportEmail}
+                <br />
+                {t('support.general')}: <a className="dbg-mail" href={`mailto:${APP_INFO.generalEmail}`}>{APP_INFO.generalEmail}</a>
+            </p>
 
             <h2 className="dbg-info-h" style={{ marginTop: 28 }}>{t('support.faq')}</h2>
             {legal.faq.map((item) => (
